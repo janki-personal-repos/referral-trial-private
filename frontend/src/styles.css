@@ -285,3 +285,7 @@ body {
   width: 130px;
   padding: 4px 6px;
 }
+
+.load-more {
+  margin: 16px 0;
+}

@@ -72,6 +72,15 @@ export interface OpsReferral {
   assigned_agent: { id: number; name: string; email: string } | null;
   age_minutes: number;
   offers: OpsOfferSummary[];
-  events: OpsEvent[];
+  /** Full timeline is fetched on demand from /api/ops/referrals/<id>/events/. */
+  event_count: number;
   created_at: string;
+}
+
+export interface OpsReferralPage {
+  count: number;
+  limit: number;
+  offset: number;
+  next_offset: number | null;
+  results: OpsReferral[];
 }

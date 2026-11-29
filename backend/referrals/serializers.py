@@ -1,3 +1,4 @@
+from django.utils import timezone
 from rest_framework import serializers
 
 from .models import Agent, Claim, Offer, Referral, ReferralEvent
@@ -85,9 +86,14 @@ class ClaimSerializer(serializers.ModelSerializer):
 
 
 class OpsReferralSerializer(serializers.ModelSerializer):
+    """Dashboard row. Expects the queryset from views.ops_referral_queryset():
+    everything below reads prefetched data, so the query count is constant.
+    The full event timeline is fetched per referral on demand (events endpoint).
+    """
+
     assigned_agent = serializers.SerializerMethodField()
     offers = serializers.SerializerMethodField()
-    events = serializers.SerializerMethodField()
+    event_count = serializers.IntegerField(read_only=True)
     age_minutes = serializers.SerializerMethodField()
 
     class Meta:
@@ -104,35 +110,29 @@ class OpsReferralSerializer(serializers.ModelSerializer):
             "assigned_agent",
             "age_minutes",
             "offers",
-            "events",
+            "event_count",
             "created_at",
         ]
 
     def get_assigned_agent(self, obj):
-        if obj.assigned_agent_id is None:
+        agent = obj.assigned_agent
+        if agent is None:
             return None
-        agent = Agent.objects.get(pk=obj.assigned_agent_id)
         return {"id": agent.id, "name": agent.name, "email": agent.email}
 
     def get_offers(self, obj):
-        results = []
-        for offer in obj.offers.all().order_by("-offered_at"):
-            results.append(
-                {
-                    "id": offer.id,
-                    "agent": offer.agent.name,
-                    "score": offer.score,
-                    "status": offer.status,
-                    "offered_at": offer.offered_at,
-                    "expires_at": offer.expires_at,
-                }
-            )
-        return results
-
-    def get_events(self, obj):
-        return ReferralEventSerializer(obj.events.all(), many=True).data
+        # obj.offers.all() is prefetched (newest first); no per-row query.
+        return [
+            {
+                "id": offer.id,
+                "agent": offer.agent.name,
+                "score": offer.score,
+                "status": offer.status,
+                "offered_at": offer.offered_at,
+                "expires_at": offer.expires_at,
+            }
+            for offer in obj.offers.all()
+        ]
 
     def get_age_minutes(self, obj):
-        from django.utils import timezone
-
         return int((timezone.now() - obj.created_at).total_seconds() // 60)

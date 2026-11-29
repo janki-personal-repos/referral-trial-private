@@ -1,3 +1,4 @@
+from django.db.models import Count, Prefetch
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -109,12 +110,53 @@ def decline_offer(request, offer_id):
     return Response({"status": "declined", "offer_id": offer.id})
 
 
+OPS_PAGE_SIZE = 50
+OPS_MAX_PAGE_SIZE = 200
+
+
+def ops_referral_queryset():
+    """Referrals with everything the dashboard row needs, in a fixed number of queries."""
+    return (
+        Referral.objects.select_related("assigned_agent")
+        .prefetch_related(
+            Prefetch(
+                "offers",
+                queryset=Offer.objects.select_related("agent").order_by("-offered_at"),
+            )
+        )
+        .annotate(event_count=Count("events"))
+        .order_by("-created_at", "-id")
+    )
+
+
+def _int_param(request, name, default, maximum=None):
+    try:
+        value = max(int(request.query_params.get(name, default)), 0)
+    except (TypeError, ValueError):
+        value = default
+    return min(value, maximum) if maximum is not None else value
+
+
 @api_view(["GET"])
 @permission_classes([IsOpsUser])
 def ops_referrals(request):
+    """Newest referrals first, paginated: ?limit=50&offset=0."""
     matching.expire_overdue_offers()  # show current offer state
-    referrals = Referral.objects.all().order_by("-created_at")
-    return Response(OpsReferralSerializer(referrals, many=True).data)
+    limit = _int_param(request, "limit", OPS_PAGE_SIZE, OPS_MAX_PAGE_SIZE) or OPS_PAGE_SIZE
+    offset = _int_param(request, "offset", 0)
+
+    total = Referral.objects.count()
+    page = ops_referral_queryset()[offset : offset + limit]
+    next_offset = offset + limit if offset + limit < total else None
+    return Response(
+        {
+            "count": total,
+            "limit": limit,
+            "offset": offset,
+            "next_offset": next_offset,
+            "results": OpsReferralSerializer(page, many=True).data,
+        }
+    )
 
 
 @api_view(["GET"])

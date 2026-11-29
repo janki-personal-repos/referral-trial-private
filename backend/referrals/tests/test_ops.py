@@ -16,8 +16,8 @@ def test_dashboard_lists_referrals(make_user, make_referral, client_for):
     make_referral()
     response = client_for(ops).get("/api/ops/referrals/")
     assert response.status_code == 200
-    assert len(response.data) == 1
-    assert response.data[0]["external_id"] == "lead-test-1"
+    assert response.data["count"] == 1
+    assert response.data["results"][0]["external_id"] == "lead-test-1"
 
 
 def test_override_reassigns_and_records_event(make_user, make_agent, make_referral, client_for):
