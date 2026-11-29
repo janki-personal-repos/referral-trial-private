@@ -1,3 +1,4 @@
+from django.db.models import Count, Prefetch
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -5,7 +6,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
-from . import claims
+from . import claims, eligibility, matching
 from .events import record_event
 from .models import Claim, Offer, Referral, ReferralEvent
 from .serializers import (
@@ -34,29 +35,32 @@ def my_offers(request):
     if agent is None:
         return Response({"detail": "No agent profile."}, status=status.HTTP_403_FORBIDDEN)
 
-    now = timezone.now()
-    stale = Offer.objects.filter(agent=agent, status=Offer.Status.PENDING, expires_at__lt=now)
-    for offer in stale:
-        offer.status = Offer.Status.EXPIRED
-        offer.save(update_fields=["status"])
-        record_event(
-            offer.referral,
-            ReferralEvent.Type.OFFER_EXPIRED,
-            actor="system",
-            payload={"offer_id": offer.id},
-        )
+    # Expire overdue offers for everyone (not just this agent) and hand those
+    # referrals on, so a newly offered referral can show up in this queue.
+    matching.expire_overdue_offers()
 
     offers = (
         Offer.objects.filter(agent=agent, status=Offer.Status.PENDING)
-        .select_related("referral", "referral__assigned_agent")
+        .select_related("referral")
         .order_by("expires_at")
     )
-    return Response(OfferSerializer(offers, many=True).data)
+    # Eligibility is evaluated now, server-side: the snapshot taken at matching
+    # time can be stale (or predate hard filtering), and filtering in the
+    # browser still ships the customer's details to the agent.
+    agent.refresh_from_db()
+    visible = [o for o in offers if eligibility.evaluate(agent, o.referral)["eligible"]]
+    return Response(OfferSerializer(visible, many=True).data)
 
 
 @api_view(["GET"])
 def referral_detail(request, referral_id):
+    """Full referral, including contact details: Ops or the assigned agent only."""
     referral = get_object_or_404(Referral, pk=referral_id)
+    agent = _agent_for(request)
+    is_owner = agent is not None and referral.assigned_agent_id == agent.id
+    if not (request.user.is_staff or is_owner):
+        # 404 rather than 403: do not confirm the referral exists.
+        return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
     return Response(ReferralSerializer(referral).data)
 
 
@@ -68,14 +72,26 @@ def claim_offer(request, offer_id):
 
     offer = get_object_or_404(Offer, pk=offer_id, agent=agent)
     try:
-        claim = claims.claim_offer(offer, agent)
+        result = claims.claim_offer(offer, agent)
     except claims.ClaimError as exc:
-        return Response(
-            {"detail": str(exc), "code": exc.code}, status=status.HTTP_400_BAD_REQUEST
+        http_status = (
+            status.HTTP_409_CONFLICT
+            if exc.code == "already_claimed"
+            else status.HTTP_400_BAD_REQUEST
         )
-    return Response(
-        {"status": "claimed", "claim_id": claim.id, "referral_id": offer.referral_id}
-    )
+        return Response({"detail": str(exc), "code": exc.code}, status=http_status)
+    body = {
+        "status": "claimed",
+        "claim_id": result.claim.id,
+        "referral_id": offer.referral_id,
+        "notification_sent": result.notification_sent,
+    }
+    if not result.notification_sent:
+        body["warning"] = (
+            "We could not send the customer a confirmation. "
+            "Please contact them directly. The failure is logged on the referral's timeline."
+        )
+    return Response(body)
 
 
 @api_view(["POST"])
@@ -94,11 +110,53 @@ def decline_offer(request, offer_id):
     return Response({"status": "declined", "offer_id": offer.id})
 
 
+OPS_PAGE_SIZE = 50
+OPS_MAX_PAGE_SIZE = 200
+
+
+def ops_referral_queryset():
+    """Referrals with everything the dashboard row needs, in a fixed number of queries."""
+    return (
+        Referral.objects.select_related("assigned_agent")
+        .prefetch_related(
+            Prefetch(
+                "offers",
+                queryset=Offer.objects.select_related("agent").order_by("-offered_at"),
+            )
+        )
+        .annotate(event_count=Count("events"))
+        .order_by("-created_at", "-id")
+    )
+
+
+def _int_param(request, name, default, maximum=None):
+    try:
+        value = max(int(request.query_params.get(name, default)), 0)
+    except (TypeError, ValueError):
+        value = default
+    return min(value, maximum) if maximum is not None else value
+
+
 @api_view(["GET"])
 @permission_classes([IsOpsUser])
 def ops_referrals(request):
-    referrals = Referral.objects.all().order_by("-created_at")
-    return Response(OpsReferralSerializer(referrals, many=True).data)
+    """Newest referrals first, paginated: ?limit=50&offset=0."""
+    matching.expire_overdue_offers()  # show current offer state
+    limit = _int_param(request, "limit", OPS_PAGE_SIZE, OPS_MAX_PAGE_SIZE) or OPS_PAGE_SIZE
+    offset = _int_param(request, "offset", 0)
+
+    total = Referral.objects.count()
+    page = ops_referral_queryset()[offset : offset + limit]
+    next_offset = offset + limit if offset + limit < total else None
+    return Response(
+        {
+            "count": total,
+            "limit": limit,
+            "offset": offset,
+            "next_offset": next_offset,
+            "results": OpsReferralSerializer(page, many=True).data,
+        }
+    )
 
 
 @api_view(["GET"])

@@ -24,6 +24,7 @@ seed:
 dev:
 	@trap 'kill 0' INT TERM; \
 	( cd backend && $(PY) manage.py runserver 0.0.0.0:8000 ) & \
+	( cd backend && $(PY) manage.py expire_offers --loop 30 ) & \
 	( cd frontend && npm run dev ) & \
 	wait
 

@@ -34,7 +34,8 @@ class Referral(models.Model):
         WARM = "warm"
         HOT = "hot"
 
-    external_id = models.CharField(max_length=64, db_index=True)
+    # Upstream lead id; unique so repeated webhook deliveries cannot duplicate it.
+    external_id = models.CharField(max_length=64, unique=True)
     customer_name = models.CharField(max_length=120)
     customer_email = models.EmailField()
     customer_phone = models.CharField(max_length=40)
@@ -69,6 +70,12 @@ class Offer(models.Model):
     expires_at = models.DateTimeField()
     responded_at = models.DateTimeField(null=True, blank=True)
 
+    class Meta:
+        indexes = [
+            # The expiry sweep runs often: find overdue pending offers cheaply.
+            models.Index(fields=["status", "expires_at"], name="offer_status_expiry_idx"),
+        ]
+
     def __str__(self):
         return f"Offer {self.pk}: {self.referral_id} -> {self.agent_id} ({self.status})"
 
@@ -80,6 +87,16 @@ class Claim(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     released_at = models.DateTimeField(null=True, blank=True)
 
+    class Meta:
+        constraints = [
+            # A referral may have at most one active owner (brief: claiming rules).
+            models.UniqueConstraint(
+                fields=["referral"],
+                condition=models.Q(active=True),
+                name="one_active_claim_per_referral",
+            ),
+        ]
+
     def __str__(self):
         return f"Claim {self.pk}: {self.referral_id} by {self.agent_id}"
 
@@ -87,14 +104,17 @@ class Claim(models.Model):
 class ReferralEvent(models.Model):
     class Type(models.TextChoices):
         REFERRAL_RECEIVED = "referral_received"
+        DUPLICATE_DELIVERY_IGNORED = "duplicate_delivery_ignored"
         CANDIDATES_GENERATED = "candidates_generated"
         OFFER_SENT = "offer_sent"
         OFFER_VIEWED = "offer_viewed"
         CLAIM_ATTEMPTED = "claim_attempted"
         CLAIM_SUCCEEDED = "claim_succeeded"
         CLAIM_CONFLICTED = "claim_conflicted"
+        NOTIFICATION_FAILED = "notification_failed"
         OFFER_DECLINED = "offer_declined"
         OFFER_EXPIRED = "offer_expired"
+        MATCHING_EXHAUSTED = "matching_exhausted"
         OPS_OVERRIDE = "ops_override"
 
     referral = models.ForeignKey(Referral, on_delete=models.CASCADE, related_name="events")

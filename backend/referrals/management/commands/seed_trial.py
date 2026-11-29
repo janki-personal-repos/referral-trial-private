@@ -279,10 +279,30 @@ class Command(BaseCommand):
             estimated_price=610_000,
             intent_level=Referral.Intent.WARM,
         )
+        # external_id is now unique, so the seed stores the state migration
+        # 0004 leaves behind: the second copy renamed, closed and audited.
         dup_one = self._new_referral(rng, now, minutes_ago=95, **dup_kwargs)
         self._offer_and_backdate(dup_one, 94, now)
-        dup_two = self._new_referral(rng, now, minutes_ago=93, **dup_kwargs)
+        dup_two = self._new_referral(
+            rng, now, minutes_ago=93, **dict(dup_kwargs, external_id="lead-77401~dup")
+        )
         self._offer_and_backdate(dup_two, 92, now)
+        dup_two.external_id = f"lead-77401~dup{dup_two.pk}"
+        dup_two.status = Referral.Status.CLOSED
+        dup_two.save(update_fields=["external_id", "status"])
+        expired = Offer.objects.filter(referral=dup_two, status=Offer.Status.PENDING).update(
+            status=Offer.Status.EXPIRED, responded_at=now
+        )
+        record_event(
+            dup_two, ReferralEvent.Type.OPS_OVERRIDE, actor="system:migration-0004",
+            payload={
+                "reason": "duplicate_referral_closed",
+                "original_external_id": "lead-77401",
+                "kept_referral_id": dup_one.pk,
+                "offers_expired": expired,
+                "released_agent_ids": [],
+            },
+        )
 
         # Referrals stalled after every offer was declined or expired.
         for minutes_ago in (240, 180, 130):
@@ -314,18 +334,35 @@ class Command(BaseCommand):
         record_event(assigned, ReferralEvent.Type.CLAIM_SUCCEEDED,
                      actor=winner.agent.name, payload={"offer_id": winner.id})
 
-        # The double-claim incident Operations reported: two active claims.
+        # The double-claim incident Operations reported. Both claims "succeeded"
+        # before the fix; the database now forbids two active claims, so the
+        # seed stores the state migration 0002 leaves behind: the losing claim
+        # released, with an audit event explaining why.
         conflicted = self._new_referral(rng, now, state="CO", minutes_ago=45)
         offers = self._offer_and_backdate(conflicted, 44, now)
         if len(offers) >= 2:
             first, second = offers[0], offers[1]
+            claims = {}
             for offer, mins in ((first, 40), (second, 40)):
                 offer.status = Offer.Status.ACCEPTED
                 offer.responded_at = now - timedelta(minutes=mins)
                 offer.save(update_fields=["status", "responded_at"])
-                Claim.objects.create(referral=conflicted, agent=offer.agent)
+                claims[offer.pk] = Claim.objects.create(
+                    referral=conflicted, agent=offer.agent, active=offer is second,
+                    released_at=None if offer is second else now,
+                )
                 record_event(conflicted, ReferralEvent.Type.CLAIM_SUCCEEDED,
                              actor=offer.agent.name, payload={"offer_id": offer.id})
+            record_event(
+                conflicted, ReferralEvent.Type.OPS_OVERRIDE, actor="system:migration-0002",
+                payload={
+                    "reason": "duplicate_active_claim_released",
+                    "released_claim_id": claims[first.pk].pk,
+                    "released_agent_id": first.agent_id,
+                    "kept_claim_id": claims[second.pk].pk,
+                    "kept_agent_id": second.agent_id,
+                },
+            )
             conflicted.status = Referral.Status.ASSIGNED
             conflicted.assigned_agent = second.agent
             conflicted.save(update_fields=["status", "assigned_agent"])

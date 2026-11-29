@@ -1,4 +1,4 @@
-import type { Offer, OpsReferral } from "../types";
+import type { Offer, OpsEvent, OpsReferral, OpsReferralPage } from "../types";
 
 export function makeOffer(overrides: Partial<Offer> = {}): Offer {
   const referralOverrides = overrides.referral ?? {};
@@ -16,8 +16,6 @@ export function makeOffer(overrides: Partial<Offer> = {}): Offer {
       id: 11,
       external_id: "lead-00042",
       customer_name: "Casey Example",
-      customer_email: "casey.example@example.com",
-      customer_phone: "555-0100",
       state: "CO",
       postal_code: "80202",
       estimated_price: 550_000,
@@ -51,19 +49,28 @@ export function makeOpsReferral(overrides: Partial<OpsReferral> = {}): OpsReferr
         expires_at: new Date().toISOString(),
       },
     ],
-    events: [
-      {
-        id: 7,
-        event_type: "referral_received",
-        actor: "intake-webhook",
-        payload: {},
-        created_at: new Date().toISOString(),
-      },
-    ],
+    event_count: 1,
     created_at: new Date().toISOString(),
     ...overrides,
   };
 }
+
+export function makeOpsPage(
+  results: OpsReferral[],
+  overrides: Partial<OpsReferralPage> = {}
+): OpsReferralPage {
+  return { count: results.length, limit: 50, offset: 0, next_offset: null, results, ...overrides };
+}
+
+export const OPS_EVENTS: OpsEvent[] = [
+  {
+    id: 7,
+    event_type: "referral_received",
+    actor: "intake-webhook",
+    payload: {},
+    created_at: new Date().toISOString(),
+  },
+];
 
 type RouteMap = Record<string, { status?: number; body: unknown }>;
 

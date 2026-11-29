@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
-import type { Identity, OpsReferral } from "../types";
+import type { Identity, OpsEvent, OpsReferral, OpsReferralPage } from "../types";
 
 interface Props {
   identity: Identity | null;
@@ -15,6 +15,11 @@ function formatAge(minutes: number): string {
 export default function OperationsDashboardPage({ identity }: Props) {
   const viewer = identity?.display_name ?? "Operations";
   const [referrals, setReferrals] = useState<OpsReferral[]>([]);
+  const [total, setTotal] = useState(0);
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // Timelines are fetched when a row is expanded, not shipped with every row.
+  const [timelines, setTimelines] = useState<Record<number, OpsEvent[] | "error">>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
@@ -25,8 +30,12 @@ export default function OperationsDashboardPage({ identity }: Props) {
     setLoading(true);
     setError(null);
     api
-      .get<OpsReferral[]>("/api/ops/referrals/")
-      .then(setReferrals)
+      .get<OpsReferralPage>("/api/ops/referrals/")
+      .then((page) => {
+        setReferrals(page.results);
+        setTotal(page.count);
+        setNextOffset(page.next_offset);
+      })
       .catch((err) => {
         setError(
           err?.status === 403
@@ -41,6 +50,36 @@ export default function OperationsDashboardPage({ identity }: Props) {
     load();
   }, [load]);
 
+  function loadMore() {
+    if (nextOffset === null) return;
+    setLoadingMore(true);
+    api
+      .get<OpsReferralPage>(`/api/ops/referrals/?offset=${nextOffset}`)
+      .then((page) => {
+        setReferrals((prev) => [...prev, ...page.results]);
+        setTotal(page.count);
+        setNextOffset(page.next_offset);
+      })
+      .catch(() => setNotice("Could not load more referrals."))
+      .finally(() => setLoadingMore(false));
+  }
+
+  function toggleTimeline(referralId: number) {
+    if (expanded === referralId) {
+      setExpanded(null);
+      return;
+    }
+    setExpanded(referralId);
+    fetchTimeline(referralId);
+  }
+
+  function fetchTimeline(referralId: number) {
+    api
+      .get<OpsEvent[]>(`/api/ops/referrals/${referralId}/events/`)
+      .then((events) => setTimelines((prev) => ({ ...prev, [referralId]: events })))
+      .catch(() => setTimelines((prev) => ({ ...prev, [referralId]: "error" })));
+  }
+
   function submitOverride(referral: OpsReferral) {
     const agentId = overrideAgent.trim() === "" ? null : Number(overrideAgent);
     api
@@ -52,12 +91,13 @@ export default function OperationsDashboardPage({ identity }: Props) {
         setNotice(`Referral ${referral.external_id} overridden.`);
         setOverrideAgent("");
         load();
+        fetchTimeline(referral.id); // show the new ops_override event
       })
       .catch(() => setNotice("Override failed."));
   }
 
   if (loading) {
-    return <p className="state-note">Loading referrals… this can take a moment.</p>;
+    return <p className="state-note">Loading referrals…</p>;
   }
   if (error) {
     return (
@@ -73,7 +113,9 @@ export default function OperationsDashboardPage({ identity }: Props) {
   return (
     <section>
       <h2>Operations Dashboard</h2>
-      <p className="subtitle">Monitoring as {viewer}</p>
+      <p className="subtitle">
+        Monitoring as {viewer} · showing {referrals.length} of {total}, newest first
+      </p>
       {notice && (
         <div className="toast" role="status">
           {notice}
@@ -116,7 +158,7 @@ export default function OperationsDashboardPage({ identity }: Props) {
                 <td>
                   <button
                     className="link-btn"
-                    onClick={() => setExpanded(expanded === r.id ? null : r.id)}
+                    onClick={() => toggleTimeline(r.id)}
                   >
                     {expanded === r.id ? "Hide" : "Timeline"}
                   </button>
@@ -127,15 +169,19 @@ export default function OperationsDashboardPage({ identity }: Props) {
                   <td colSpan={8}>
                     <div className="timeline">
                       <h4>Event timeline</h4>
-                      <ol>
-                        {r.events.map((e) => (
-                          <li key={e.id}>
-                            <code>{new Date(e.created_at).toLocaleString()}</code>{" "}
-                            <strong>{e.event_type}</strong>
-                            {e.actor && <> — {e.actor}</>}
-                          </li>
-                        ))}
-                      </ol>
+                      {timelines[r.id] === undefined && <p>Loading timeline…</p>}
+                      {timelines[r.id] === "error" && <p>Could not load the timeline.</p>}
+                      {Array.isArray(timelines[r.id]) && (
+                        <ol>
+                          {(timelines[r.id] as OpsEvent[]).map((e) => (
+                            <li key={e.id}>
+                              <code>{new Date(e.created_at).toLocaleString()}</code>{" "}
+                              <strong>{e.event_type}</strong>
+                              {e.actor && <> — {e.actor}</>}
+                            </li>
+                          ))}
+                        </ol>
+                      )}
                       <div className="override-box">
                         <label>
                           Reassign to agent id:{" "}
@@ -155,6 +201,11 @@ export default function OperationsDashboardPage({ identity }: Props) {
           ))}
         </tbody>
       </table>
+      {nextOffset !== null && (
+        <button className="load-more" onClick={loadMore} disabled={loadingMore}>
+          {loadingMore ? "Loading…" : "Load more"}
+        </button>
+      )}
     </section>
   );
 }
