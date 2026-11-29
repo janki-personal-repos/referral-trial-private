@@ -103,6 +103,7 @@ class ReferralEvent(models.Model):
         CLAIM_ATTEMPTED = "claim_attempted"
         CLAIM_SUCCEEDED = "claim_succeeded"
         CLAIM_CONFLICTED = "claim_conflicted"
+        NOTIFICATION_FAILED = "notification_failed"
         OFFER_DECLINED = "offer_declined"
         OFFER_EXPIRED = "offer_expired"
         OPS_OVERRIDE = "ops_override"

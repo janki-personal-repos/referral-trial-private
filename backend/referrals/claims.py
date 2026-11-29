@@ -1,5 +1,8 @@
 """Claim handling: an agent accepts an offer and takes ownership of the referral."""
 
+import logging
+from typing import NamedTuple
+
 from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
@@ -7,6 +10,13 @@ from django.utils import timezone
 from . import notifications
 from .events import record_event
 from .models import Agent, Claim, Offer, Referral, ReferralEvent
+
+logger = logging.getLogger("referrals.claims")
+
+
+class ClaimResult(NamedTuple):
+    claim: Claim
+    notification_sent: bool
 
 
 class ClaimError(Exception):
@@ -43,10 +53,21 @@ def claim_offer(offer, agent):
             )
         raise
 
-    # TODO(report 5): a notification failure here still surfaces as a 500 even
-    # though the claim is committed.
-    notifications.send_claim_confirmation(claim)
-    return claim
+    # The claim is committed at this point. The notification is a side effect:
+    # if the gateway rejects it, the agent still owns the referral, so report
+    # the failure (to the agent and in the audit trail) instead of erroring.
+    try:
+        notifications.send_claim_confirmation(claim)
+    except notifications.NotificationError as exc:
+        logger.warning("claim %s committed but notification failed: %s", claim.id, exc)
+        record_event(
+            claim.referral,
+            ReferralEvent.Type.NOTIFICATION_FAILED,
+            actor="notifications",
+            payload={"claim_id": claim.id, "error": str(exc)},
+        )
+        return ClaimResult(claim=claim, notification_sent=False)
+    return ClaimResult(claim=claim, notification_sent=True)
 
 
 def _claim_locked(offer_id, agent):

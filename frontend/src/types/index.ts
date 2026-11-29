@@ -36,6 +36,14 @@ export interface Offer {
   responded_at: string | null;
 }
 
+export interface ClaimResponse {
+  status: "claimed";
+  claim_id: number;
+  referral_id: number;
+  notification_sent: boolean;
+  warning?: string;
+}
+
 export interface OpsOfferSummary {
   id: number;
   agent: string;

@@ -68,7 +68,7 @@ def claim_offer(request, offer_id):
 
     offer = get_object_or_404(Offer, pk=offer_id, agent=agent)
     try:
-        claim = claims.claim_offer(offer, agent)
+        result = claims.claim_offer(offer, agent)
     except claims.ClaimError as exc:
         http_status = (
             status.HTTP_409_CONFLICT
@@ -76,9 +76,18 @@ def claim_offer(request, offer_id):
             else status.HTTP_400_BAD_REQUEST
         )
         return Response({"detail": str(exc), "code": exc.code}, status=http_status)
-    return Response(
-        {"status": "claimed", "claim_id": claim.id, "referral_id": offer.referral_id}
-    )
+    body = {
+        "status": "claimed",
+        "claim_id": result.claim.id,
+        "referral_id": offer.referral_id,
+        "notification_sent": result.notification_sent,
+    }
+    if not result.notification_sent:
+        body["warning"] = (
+            "We could not send the customer a confirmation. "
+            "Please contact them directly. The failure is logged on the referral's timeline."
+        )
+    return Response(body)
 
 
 @api_view(["POST"])
