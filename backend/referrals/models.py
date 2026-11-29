@@ -34,7 +34,8 @@ class Referral(models.Model):
         WARM = "warm"
         HOT = "hot"
 
-    external_id = models.CharField(max_length=64, db_index=True)
+    # Upstream lead id; unique so repeated webhook deliveries cannot duplicate it.
+    external_id = models.CharField(max_length=64, unique=True)
     customer_name = models.CharField(max_length=120)
     customer_email = models.EmailField()
     customer_phone = models.CharField(max_length=40)
@@ -97,6 +98,7 @@ class Claim(models.Model):
 class ReferralEvent(models.Model):
     class Type(models.TextChoices):
         REFERRAL_RECEIVED = "referral_received"
+        DUPLICATE_DELIVERY_IGNORED = "duplicate_delivery_ignored"
         CANDIDATES_GENERATED = "candidates_generated"
         OFFER_SENT = "offer_sent"
         OFFER_VIEWED = "offer_viewed"

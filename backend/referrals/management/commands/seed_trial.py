@@ -279,10 +279,30 @@ class Command(BaseCommand):
             estimated_price=610_000,
             intent_level=Referral.Intent.WARM,
         )
+        # external_id is now unique, so the seed stores the state migration
+        # 0004 leaves behind: the second copy renamed, closed and audited.
         dup_one = self._new_referral(rng, now, minutes_ago=95, **dup_kwargs)
         self._offer_and_backdate(dup_one, 94, now)
-        dup_two = self._new_referral(rng, now, minutes_ago=93, **dup_kwargs)
+        dup_two = self._new_referral(
+            rng, now, minutes_ago=93, **dict(dup_kwargs, external_id="lead-77401~dup")
+        )
         self._offer_and_backdate(dup_two, 92, now)
+        dup_two.external_id = f"lead-77401~dup{dup_two.pk}"
+        dup_two.status = Referral.Status.CLOSED
+        dup_two.save(update_fields=["external_id", "status"])
+        expired = Offer.objects.filter(referral=dup_two, status=Offer.Status.PENDING).update(
+            status=Offer.Status.EXPIRED, responded_at=now
+        )
+        record_event(
+            dup_two, ReferralEvent.Type.OPS_OVERRIDE, actor="system:migration-0004",
+            payload={
+                "reason": "duplicate_referral_closed",
+                "original_external_id": "lead-77401",
+                "kept_referral_id": dup_one.pk,
+                "offers_expired": expired,
+                "released_agent_ids": [],
+            },
+        )
 
         # Referrals stalled after every offer was declined or expired.
         for minutes_ago in (240, 180, 130):
