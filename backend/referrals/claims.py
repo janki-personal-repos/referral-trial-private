@@ -7,7 +7,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
 
-from . import eligibility, notifications
+from . import eligibility, matching, notifications
 from .events import record_event
 from .models import Agent, Claim, Offer, Referral, ReferralEvent
 
@@ -132,18 +132,23 @@ def _claim_locked(offer_id, agent):
 
 
 def decline_offer(offer, agent):
-    """Record that the agent passed on the offer."""
-    if offer.status != Offer.Status.PENDING:
-        raise ClaimError("This offer is no longer open.", code="offer_not_open")
+    """Record that the agent passed on the offer and hand the referral on."""
+    with transaction.atomic():
+        # Same lock order as claims (referral, then offer) to avoid deadlocks.
+        Referral.objects.select_for_update().get(pk=offer.referral_id)
+        offer = Offer.objects.select_for_update().select_related("referral").get(pk=offer.pk)
+        if offer.status != Offer.Status.PENDING:
+            raise ClaimError("This offer is no longer open.", code="offer_not_open")
 
-    offer.status = Offer.Status.DECLINED
-    offer.responded_at = timezone.now()
-    offer.save(update_fields=["status", "responded_at"])
+        offer.status = Offer.Status.DECLINED
+        offer.responded_at = timezone.now()
+        offer.save(update_fields=["status", "responded_at"])
 
-    record_event(
-        offer.referral,
-        ReferralEvent.Type.OFFER_DECLINED,
-        actor=agent.name,
-        payload={"offer_id": offer.id},
-    )
+        record_event(
+            offer.referral,
+            ReferralEvent.Type.OFFER_DECLINED,
+            actor=agent.name,
+            payload={"offer_id": offer.id},
+        )
+        matching.refill_offers(offer.referral)
     return offer

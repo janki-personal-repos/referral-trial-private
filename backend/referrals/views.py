@@ -5,7 +5,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
-from . import claims, eligibility
+from . import claims, eligibility, matching
 from .events import record_event
 from .models import Claim, Offer, Referral, ReferralEvent
 from .serializers import (
@@ -34,17 +34,9 @@ def my_offers(request):
     if agent is None:
         return Response({"detail": "No agent profile."}, status=status.HTTP_403_FORBIDDEN)
 
-    now = timezone.now()
-    stale = Offer.objects.filter(agent=agent, status=Offer.Status.PENDING, expires_at__lt=now)
-    for offer in stale:
-        offer.status = Offer.Status.EXPIRED
-        offer.save(update_fields=["status"])
-        record_event(
-            offer.referral,
-            ReferralEvent.Type.OFFER_EXPIRED,
-            actor="system",
-            payload={"offer_id": offer.id},
-        )
+    # Expire overdue offers for everyone (not just this agent) and hand those
+    # referrals on, so a newly offered referral can show up in this queue.
+    matching.expire_overdue_offers()
 
     offers = (
         Offer.objects.filter(agent=agent, status=Offer.Status.PENDING)
@@ -120,6 +112,7 @@ def decline_offer(request, offer_id):
 @api_view(["GET"])
 @permission_classes([IsOpsUser])
 def ops_referrals(request):
+    matching.expire_overdue_offers()  # show current offer state
     referrals = Referral.objects.all().order_by("-created_at")
     return Response(OpsReferralSerializer(referrals, many=True).data)
 

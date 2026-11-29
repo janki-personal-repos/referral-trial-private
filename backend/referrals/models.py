@@ -70,6 +70,12 @@ class Offer(models.Model):
     expires_at = models.DateTimeField()
     responded_at = models.DateTimeField(null=True, blank=True)
 
+    class Meta:
+        indexes = [
+            # The expiry sweep runs often: find overdue pending offers cheaply.
+            models.Index(fields=["status", "expires_at"], name="offer_status_expiry_idx"),
+        ]
+
     def __str__(self):
         return f"Offer {self.pk}: {self.referral_id} -> {self.agent_id} ({self.status})"
 
@@ -108,6 +114,7 @@ class ReferralEvent(models.Model):
         NOTIFICATION_FAILED = "notification_failed"
         OFFER_DECLINED = "offer_declined"
         OFFER_EXPIRED = "offer_expired"
+        MATCHING_EXHAUSTED = "matching_exhausted"
         OPS_OVERRIDE = "ops_override"
 
     referral = models.ForeignKey(Referral, on_delete=models.CASCADE, related_name="events")

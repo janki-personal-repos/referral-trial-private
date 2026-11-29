@@ -56,7 +56,7 @@ commands (see `.env.example`).
 | -------------------- | ---------------------------------------- |
 | `make setup`         | One-time environment setup               |
 | `make seed`          | Reset and reseed the database            |
-| `make dev`           | Run backend + frontend                   |
+| `make dev`           | Run backend + frontend + offer-expiry sweep (`manage.py expire_offers --loop 30`) |
 | `make test`          | Backend + frontend test suites           |
 | `make test-backend`  | pytest suite                             |
 | `make test-frontend` | Vitest suite                             |
