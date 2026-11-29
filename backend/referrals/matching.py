@@ -16,11 +16,13 @@ WEIGHT_GEO = 0.30
 WEIGHT_PRICE = 0.20
 WEIGHT_PERFORMANCE = 0.30
 WEIGHT_CAPACITY = 0.20
-ELIGIBILITY_PENALTY = 0.10
 
 
 def score_agent(agent, referral):
-    """Score an agent for a referral. Higher is better."""
+    """Score an agent for a referral. Higher is better.
+
+    Ranking only: callers must exclude ineligible agents first (see build_offers).
+    """
     explanation = {}
 
     geo = 0.0
@@ -50,21 +52,25 @@ def score_agent(agent, referral):
     )
 
     snapshot = eligibility.evaluate(agent, referral)
-    penalty = ELIGIBILITY_PENALTY * len(snapshot["reasons"])
-    score -= penalty
-    explanation["eligibility_penalty"] = round(-penalty, 3)
     explanation["total"] = round(score, 3)
 
     return score, explanation, snapshot
 
 
 def build_offers(referral):
-    """Rank agents for a referral and create offers for the top candidates."""
+    """Rank eligible agents for a referral and create offers for the top candidates.
+
+    Eligibility is a hard constraint (brief: domain rules): an agent failing any
+    rule is never offered the referral, however well they would score.
+    """
     now = timezone.now()
+    considered = 0
     candidates = []
-    for agent in Agent.objects.filter(active=True):
+    for agent in Agent.objects.filter(active=True, suspended=False):
+        considered += 1
         score, explanation, snapshot = score_agent(agent, referral)
-        candidates.append((score, agent, explanation, snapshot))
+        if snapshot["eligible"]:
+            candidates.append((score, agent, explanation, snapshot))
 
     candidates.sort(key=lambda item: item[0], reverse=True)
 
@@ -72,7 +78,7 @@ def build_offers(referral):
         referral,
         ReferralEvent.Type.CANDIDATES_GENERATED,
         actor="matching",
-        payload={"considered": len(candidates)},
+        payload={"considered": considered, "eligible": len(candidates)},
     )
 
     offers = []

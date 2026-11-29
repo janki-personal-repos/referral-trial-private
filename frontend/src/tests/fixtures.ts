@@ -16,8 +16,6 @@ export function makeOffer(overrides: Partial<Offer> = {}): Offer {
       id: 11,
       external_id: "lead-00042",
       customer_name: "Casey Example",
-      customer_email: "casey.example@example.com",
-      customer_phone: "555-0100",
       state: "CO",
       postal_code: "80202",
       estimated_price: 550_000,

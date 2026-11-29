@@ -24,10 +24,8 @@ export default function AgentQueuePage({ identity }: Props) {
     setError(null);
     api
       .get<Offer[]>("/api/offers/mine/")
-      .then((data) => {
-        // Hide referrals this agent shouldn't work.
-        setOffers(data.filter((o) => o.eligibility_snapshot?.eligible !== false));
-      })
+      // The server only returns offers the agent is currently eligible for.
+      .then(setOffers)
       .catch((err) => {
         setError(
           err?.status === 403
@@ -68,7 +66,11 @@ export default function AgentQueuePage({ identity }: Props) {
         if (code === "already_claimed") {
           removeOffer(offer);
           setToast({ tone: "error", text: `Another agent claimed ${ref} first.` });
-        } else if (code === "offer_expired" || code === "offer_not_open") {
+        } else if (
+          code === "offer_expired" ||
+          code === "offer_not_open" ||
+          code === "not_eligible"
+        ) {
           removeOffer(offer);
           setToast({ tone: "error", text: `${ref} is no longer available: ${err.body.detail}` });
         } else if (!(err instanceof ApiError)) {

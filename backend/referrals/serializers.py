@@ -30,8 +30,30 @@ class ReferralSerializer(serializers.ModelSerializer):
         ]
 
 
+class OfferReferralSerializer(serializers.ModelSerializer):
+    """What an agent may see before owning the referral: no contact details.
+
+    Phone and email are only available once claimed (see ReferralSerializer via
+    the referral detail endpoint, restricted to the assigned agent and Ops).
+    """
+
+    class Meta:
+        model = Referral
+        fields = [
+            "id",
+            "external_id",
+            "customer_name",
+            "state",
+            "postal_code",
+            "estimated_price",
+            "intent_level",
+            "status",
+            "created_at",
+        ]
+
+
 class OfferSerializer(serializers.ModelSerializer):
-    referral = ReferralSerializer(read_only=True)
+    referral = OfferReferralSerializer(read_only=True)
 
     class Meta:
         model = Offer

@@ -5,7 +5,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
-from . import claims
+from . import claims, eligibility
 from .events import record_event
 from .models import Claim, Offer, Referral, ReferralEvent
 from .serializers import (
@@ -48,15 +48,26 @@ def my_offers(request):
 
     offers = (
         Offer.objects.filter(agent=agent, status=Offer.Status.PENDING)
-        .select_related("referral", "referral__assigned_agent")
+        .select_related("referral")
         .order_by("expires_at")
     )
-    return Response(OfferSerializer(offers, many=True).data)
+    # Eligibility is evaluated now, server-side: the snapshot taken at matching
+    # time can be stale (or predate hard filtering), and filtering in the
+    # browser still ships the customer's details to the agent.
+    agent.refresh_from_db()
+    visible = [o for o in offers if eligibility.evaluate(agent, o.referral)["eligible"]]
+    return Response(OfferSerializer(visible, many=True).data)
 
 
 @api_view(["GET"])
 def referral_detail(request, referral_id):
+    """Full referral, including contact details: Ops or the assigned agent only."""
     referral = get_object_or_404(Referral, pk=referral_id)
+    agent = _agent_for(request)
+    is_owner = agent is not None and referral.assigned_agent_id == agent.id
+    if not (request.user.is_staff or is_owner):
+        # 404 rather than 403: do not confirm the referral exists.
+        return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
     return Response(ReferralSerializer(referral).data)
 
 

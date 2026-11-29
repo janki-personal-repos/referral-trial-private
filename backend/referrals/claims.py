@@ -7,7 +7,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
 
-from . import notifications
+from . import eligibility, notifications
 from .events import record_event
 from .models import Agent, Claim, Offer, Referral, ReferralEvent
 
@@ -85,6 +85,19 @@ def _claim_locked(offer_id, agent):
             raise ClaimError("This referral has already been claimed.", code="already_claimed")
         if Claim.objects.filter(referral=referral, active=True).exists():
             raise ClaimError("This referral has already been claimed.", code="already_claimed")
+
+        # Re-check eligibility against the agent's current state, not the offer's
+        # snapshot: they may have been suspended or filled up since matching.
+        # Locking the agent row stops two simultaneous claims on different
+        # referrals from both taking the agent's last unit of capacity.
+        locked_agent = Agent.objects.select_for_update().get(pk=agent.pk)
+        snapshot = eligibility.evaluate(locked_agent, referral)
+        if not snapshot["eligible"]:
+            raise ClaimError(
+                "You are not currently eligible for this referral "
+                f"({', '.join(snapshot['reasons'])}).",
+                code="not_eligible",
+            )
 
         try:
             with transaction.atomic():
