@@ -70,9 +70,12 @@ def claim_offer(request, offer_id):
     try:
         claim = claims.claim_offer(offer, agent)
     except claims.ClaimError as exc:
-        return Response(
-            {"detail": str(exc), "code": exc.code}, status=status.HTTP_400_BAD_REQUEST
+        http_status = (
+            status.HTTP_409_CONFLICT
+            if exc.code == "already_claimed"
+            else status.HTTP_400_BAD_REQUEST
         )
+        return Response({"detail": str(exc), "code": exc.code}, status=http_status)
     return Response(
         {"status": "claimed", "claim_id": claim.id, "referral_id": offer.referral_id}
     )

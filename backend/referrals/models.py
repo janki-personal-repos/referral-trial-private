@@ -80,6 +80,16 @@ class Claim(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     released_at = models.DateTimeField(null=True, blank=True)
 
+    class Meta:
+        constraints = [
+            # A referral may have at most one active owner (brief: claiming rules).
+            models.UniqueConstraint(
+                fields=["referral"],
+                condition=models.Q(active=True),
+                name="one_active_claim_per_referral",
+            ),
+        ]
+
     def __str__(self):
         return f"Claim {self.pk}: {self.referral_id} by {self.agent_id}"
 
